@@ -3,6 +3,7 @@
      「删除」仅行悬停浮现（owner 才有）。无表格无卡片，排版即界面。 */}}
 {{if .Notes}}
 {{$uid := .CurrentUserID}}
+{{$query := .Query}}
 <div class="ne-lib-list">
   {{range .Notes}}
   <div class="ne-lib-row">
@@ -13,9 +14,12 @@
       hx-target="#notes-list"
       hx-swap="innerHTML"
       title="{{if .IsFav}}取消收藏{{else}}收藏（置顶到列表首）{{end}}">{{if .IsFav}}★{{else}}☆{{end}}</button>
+    <div class="ne-lib-document">
     <a class="ne-lib-title" href="/notes/{{.ID}}" target="_blank" rel="noopener">
       {{- if .Title}}{{.Title}}{{else}}无标题笔记{{end -}}
     </a>
+    {{if $query}}{{with .SearchExcerpt $query}}<p class="ne-lib-excerpt">{{.Before}}{{if .Match}}<mark>{{.Match}}</mark>{{end}}{{.After}}</p>{{end}}{{end}}
+    </div>
     {{if eq .Visibility "private"}}<span class="ne-lib-tag" title="仅自己可见">私有</span>
     {{- else if eq .Visibility "restricted"}}<span class="ne-lib-tag" title="仅创建者与名单内成员可见{{if eq .MyAccess "read"}}（你只有阅读权限）{{end}}">受限</span>{{end}}
     <span class="ne-lib-meta">{{if .UpdaterName}}{{.UpdaterName}}{{else}}{{.OwnerName}}{{end}} · {{.UpdatedAtLabel}}</span>

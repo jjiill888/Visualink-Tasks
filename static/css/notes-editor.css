@@ -2098,3 +2098,18 @@ button.ne-perm-role:hover {
 .ne-perm-search::-webkit-search-cancel-button {
   -webkit-appearance: none;
 }
+
+/* Search context, explicit permissions and recoverable drafts. */
+.ne-lib-document { flex: 1; min-width: 0; }
+.ne-lib-document .ne-lib-title { display: block; }
+.ne-lib-excerpt { margin: 5px 0 0; font-size: 13px; color: var(--ne-muted); overflow-wrap: anywhere; line-height: 1.6; }
+.ne-lib-excerpt mark { background: #f5d76e; color: #292511; border-radius: 2px; }
+.ne-perm-choice { display: block; width: 100%; text-align: left; background: transparent; color: inherit; border: 1px solid transparent; border-radius: 6px; padding: 9px; cursor: pointer; }
+.ne-perm-choice[aria-pressed="true"] { border-color: var(--ne-muted); }
+.ne-perm-choice small { display: block; margin-top: 4px; color: var(--ne-muted); }
+.ne-recovery { width: min(850px, 90vw); max-height: 85vh; background: var(--ne-bg, #fff); color: var(--ne-fg, #222); border: 1px solid #888; border-radius: 10px; padding: 24px; }
+.ne-recovery::backdrop { background: #0006; }
+.ne-recovery textarea { box-sizing: border-box; width: 100%; height: 28vh; background: transparent; color: inherit; }
+.ne-recovery button, .ne-recovery select { margin: 8px 8px 8px 0; padding: 8px; }
+#ne-save-status[data-state="error"], #ne-save-status[data-state="conflict"] { color: #c64d36; }
+@media print { .ne-recovery, #ne-drafts { display: none !important; } }

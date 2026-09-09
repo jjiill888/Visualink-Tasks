@@ -1,11 +1,22 @@
 {{define "note_perms_partial.html"}}
-{{/* 权限面板（仅创建者）。档位切换不在这里——顶栏按钮单击循环
-     公开→私有→受限（同主题按钮的语言），本片段只承载「受限」档的
-     成员管理：搜索添加 + 名单（角色词即开关，移除悬停浮现）。
-     公开/私有档返回空面板（弹层由 afterSwap 钩子隐藏），根节点的
-     data-vis / data-vis-label 供钩子同步按钮标签与状态色。 */}}
 {{$n := .Note}}
 <div class="ne-perm" id="ne-perm-panel" data-vis="{{$n.Visibility}}" data-vis-label="{{$n.VisibilityLabel}}">
+  <div class="ne-perm-head">访问权限 · 创建者始终可管理</div>
+  <button type="button" class="ne-perm-choice" aria-pressed="{{eq $n.Visibility "private"}}"
+    hx-put="/notes/{{$n.ID}}/visibility" hx-vals='{"visibility":"private"}'
+    hx-target="#ne-perm-panel" hx-swap="outerHTML" hx-disabled-elt="this">
+    <strong>私有</strong><small>仅你自己可查看和编辑</small>
+  </button>
+  <button type="button" class="ne-perm-choice" aria-pressed="{{eq $n.Visibility "restricted"}}"
+    hx-put="/notes/{{$n.ID}}/visibility" hx-vals='{"visibility":"restricted"}'
+    hx-target="#ne-perm-panel" hx-swap="outerHTML" hx-disabled-elt="this">
+    <strong>指定成员</strong><small>仅你和下方成员可访问，按成员角色阅读或编辑</small>
+  </button>
+  <button type="button" class="ne-perm-choice" aria-pressed="{{eq $n.Visibility "public"}}"
+    hx-put="/notes/{{$n.ID}}/visibility" hx-vals='{"visibility":"public"}'
+    hx-target="#ne-perm-panel" hx-swap="outerHTML" hx-disabled-elt="this">
+    <strong>团队可见</strong><small>所有已登录用户均可查看和编辑</small>
+  </button>
   {{if eq $n.Visibility "restricted"}}
   <input type="search" class="ne-perm-search" name="q" placeholder="搜索用户，添加成员…"
     autocomplete="off"

@@ -495,7 +495,7 @@ func (n *Note) VisibilityLabel() string {
 	case NoteVisPrivate:
 		return "私有"
 	}
-	return "公开"
+	return "团队可见"
 }
 
 // NoteGroup 文档组：侧栏文件树的文件夹节点，纯组织结构，**不承载权限**——

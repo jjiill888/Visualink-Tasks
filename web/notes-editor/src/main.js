@@ -1,3 +1,5 @@
+import { createAutosave } from './autosave.js';
+import { createDrafts } from './drafts.js';
 // 云笔记编辑器岛（阶段一：单人编辑 + 自动保存 + 乐观锁）
 //
 // 页面契约（见 templates/note_edit.html / note_revision.html）：
@@ -57,93 +59,6 @@ function createUploader(uploadUrl) {
   };
 }
 
-// 自动保存：编辑停顿 2 秒触发 PUT；失败 5 秒后重试；
-// 409（乐观锁冲突）后停止自动保存，提示用户刷新。
-// IME 组字期间（compositionstart→compositionend）绝不发起保存，
-// 避免中途序列化出半个拼音/注音的内容。
-// 协作模式下 setLockFree(true)：base_updated_at 发空串跳过乐观锁——
-// Yjs 才是并发事实来源，多客户端快照同一内容，409 反而是误伤。
-// 锁基线仍持续跟踪服务器时间戳，降级回单人模式时无缝恢复乐观锁。
-function createAutosave(opts) {
-  let timer = null;
-  let composing = false;
-  let inflight = false;
-  let pendingAfterFlight = false;
-  let conflicted = false;
-  let dirty = false;
-  let lockFree = false;
-  let baseUpdatedAt = opts.baseUpdatedAt;
-
-  async function save() {
-    if (conflicted) return;
-    if (composing) { schedule(); return; }
-    if (inflight) { pendingAfterFlight = true; return; }
-    inflight = true;
-    dirty = false;
-    emitStatus('saving');
-    try {
-      const resp = await fetch(opts.saveUrl, {
-        method: 'PUT',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...opts.payload(), base_updated_at: lockFree ? '' : baseUpdatedAt }),
-      });
-      if (resp.status === 409) {
-        conflicted = true;
-        emitStatus('conflict');
-        return;
-      }
-      if (!resp.ok) throw new Error('save failed: ' + resp.status);
-      const data = await resp.json();
-      baseUpdatedAt = data.updated_at; // 服务器返回新时间戳，作为下次保存的锁基线
-      emitStatus('saved');
-    } catch (err) {
-      dirty = true;
-      emitStatus('error');
-      timer = setTimeout(save, 5000); // 网络失败自动重试
-    } finally {
-      inflight = false;
-      if (pendingAfterFlight && !conflicted) {
-        pendingAfterFlight = false;
-        schedule();
-      }
-    }
-  }
-
-  function schedule() {
-    if (conflicted) return;
-    dirty = true;
-    clearTimeout(timer);
-    timer = setTimeout(save, opts.delay || 2000);
-  }
-
-  // 页面卸载时的兜底冲刷：keepalive 让请求在页面关闭后仍能完成。
-  // 仍携带锁基线——宁可这次兜底保存因冲突失败，也不静默覆盖他人的新版本。
-  function flushOnUnload() {
-    if (!dirty || conflicted || composing) return;
-    fetch(opts.saveUrl, {
-      method: 'PUT',
-      credentials: 'same-origin',
-      keepalive: true,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...opts.payload(), base_updated_at: lockFree ? '' : baseUpdatedAt }),
-    }).catch(() => {});
-  }
-
-  return {
-    markDirty: schedule,
-    saveNow: () => { clearTimeout(timer); save(); },
-    setComposing: (v) => {
-      composing = v;
-      if (!v) schedule(); // 组字结束后再进入保存倒计时
-    },
-    setLockFree: (v) => { lockFree = v; },
-    flushOnUnload,
-    // 永久停机（文档被删除后）：复用 conflicted 闸门——schedule/save/
-    // flushOnUnload 全部静默失效，不再向已删除的文档发任何保存请求
-    stop: () => { conflicted = true; clearTimeout(timer); },
-  };
-}
 
 async function mountEditor(root) {
   const readonly = root.dataset.readonly === '1';
@@ -176,8 +91,33 @@ async function mountEditor(root) {
   let applySrcEditable = null;  // 只读/可编辑切换（同上）
   let onCollabBound = null;     // 协作接通时对齐源码栏（同上）
 
+  const payload = () => ({ title: titleEl ? titleEl.value : '', content_md: currentMarkdown });
+  let drafts;
   if (!readonly) {
+    drafts = createDrafts({ root, payload, canRestore: () => !collabMode,
+      restore: (draft) => {
+        titleEl.value = draft.title;
+        currentMarkdown = draft.content_md;
+        if (srcEl) srcEl.value = draft.content_md;
+        editor.action(replaceAll(draft.content_md));
+        autosave.markDirty();
+      },
+    });
+    const statusButton = document.getElementById('ne-save-status');
+    let saveState = 'saved';
+    statusButton.addEventListener('click', () => {
+      if (saveState === 'conflict') drafts.show(true);
+      else autosave.saveNow();
+    });
     autosave = createAutosave({
+      status: state => {
+        saveState = state;
+        statusButton.dataset.state = state;
+        statusButton.textContent = {dirty:'未同步', saving:'保存中…', saved:'已同步', error:'未同步 · 点击重试', conflict:'版本冲突 · 点击处理'}[state];
+        emitStatus(state);
+      },
+      backup: drafts.backup, clearBackup: drafts.clear,
+      onConflict: () => drafts.show(true),
       saveUrl: root.dataset.saveUrl,
       baseUpdatedAt: root.dataset.updatedAt,
       delay: collabMode ? 3000 : 2000, // 协作规格：编辑静默 3 秒后快照回写
@@ -322,7 +262,14 @@ async function mountEditor(root) {
     }
     if (titleEl) titleEl.addEventListener('input', () => autosave.markDirty());
     // 离开页面前把未保存内容冲出去
-    window.addEventListener('beforeunload', () => autosave.flushOnUnload());
+    window.addEventListener('beforeunload', (e) => {
+      autosave.flushOnUnload();
+      if (autosave.hasPending()) { e.preventDefault(); e.returnValue = ''; }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { autosave.flushOnUnload(); autosave.saveNow(); }
+    });
+    window.addEventListener('online', () => autosave.saveNow());
   }
 
   // ── 「源码/预览」分屏模式 ─────────────────────────────────────

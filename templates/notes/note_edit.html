@@ -66,14 +66,8 @@
     <div class="ne-right">
       {{/* 协作状态：编辑器岛维护——「N 人在线」/降级提示；非协作模式保持空 */}}
       <span id="ne-collab-status" class="ne-collab-status"></span>
-      {{/* 保存状态：一个词；成功 2 秒后淡出，失败变红且不消失（冲突时点击刷新） */}}
-      <span class="note-save-status" x-data="{ s: 'idle', t: null }"
-        @notes-save-status.window="clearTimeout(t); s = $event.detail.state; if (s === 'saved') t = setTimeout(() => { s = 'idle' }, 2000)"
-        :class="{ 'ne-status-show': s !== 'idle', 'ne-status-err': s === 'error' || s === 'conflict' }"
-        :style="s === 'conflict' ? 'cursor:pointer' : ''"
-        :title="s === 'conflict' ? '笔记已被他人修改，点击刷新页面后再编辑' : (s === 'error' ? '保存失败，将自动重试' : '')"
-        @click="if (s === 'conflict') location.reload()"
-        x-text="({ saving: '保存中…', saved: '已保存', error: '保存失败', conflict: '保存失败' })[s] || ''"></span>
+      <button type="button" id="ne-save-status" class="ne-link" aria-live="polite">已同步</button>
+      <button type="button" id="ne-drafts" class="ne-link" hidden>本地草稿</button>
       {{/* 主题切换图标按钮：半圆=自动、太阳=浅色、月亮=深色，
            三枚内联 SVG 共约 0.6KB，CSS 按 data-theme 只显一枚。
            排在文字按钮组最左——图标与文字混排时图标靠边视觉更稳 */}}
@@ -97,13 +91,11 @@
            打印样式已隐藏顶栏与侧栏 */}}
       <a class="ne-link" id="ne-export-btn" href="/notes/{{$n.ID}}/export"
         title="下载 Markdown 原文（.md）；打印或存 PDF 请用 Ctrl+P">导出</a>
-      {{/* 权限开关（仅创建者）：单击按「公开 → 私有 → 受限」循环切换，
-           与旁边的主题按钮同一交互语言；标签用各档状态色。
-           切到受限时才弹出成员面板（搜索添加 + 名单，自动聚焦） */}}
+      {{/* 权限菜单：打开只查看，选择档位后才修改。 */}}
       {{if eq .CurrentUser.ID $n.OwnerID}}
       <span class="ne-perm-wrap">
         <button type="button" class="ne-link" id="ne-perm-toggle" data-vis="{{$n.Visibility}}"
-          title="点击切换权限：公开 → 私有 → 受限">{{$n.VisibilityLabel}}</button>
+          aria-expanded="false" aria-controls="ne-perm-pop" title="查看和设置访问权限">{{$n.VisibilityLabel}}</button>
         <div id="ne-perm-pop" hidden></div>
       </span>
       {{end}}
@@ -123,6 +115,7 @@
          与源码栏同一格叠放，浮在左栏顶部 */}}
     <div id="ne-src-lock" hidden>多人在线 · 源码为只读镜像，独自在线时可编辑</div>
     <div id="note-editor-root"
+      data-user-id="{{.CurrentUser.ID}}"
       data-note-id="{{$n.ID}}"
       data-updated-at="{{$n.UpdatedAt}}"
       data-save-url="/notes/{{$n.ID}}"
@@ -718,74 +711,25 @@
 
   {{if eq .CurrentUser.ID $n.OwnerID}}
   <script>
-  /* 权限开关：单击循环 公开 → 私有 → 受限（同主题按钮的交互语言，
-     一次点击即达目标状态）。切到受限时弹出成员面板并聚焦搜索框
-     （加人/改角色/移除都返回面板 outerHTML 原地替换，保持弹出与焦点）；
-     切到公开/私有弹层收起。已是受限时悬停按钮即重新弹出面板（不必
-     绕圈重切），指针离开 300ms 收起——搜索框敲了字才算「正在用」不收。
-     点外部 / Escape 关闭面板（状态不变） */
+  // 打开菜单只读取权限，明确选择后才修改。
   (function () {
     var btn = document.getElementById('ne-perm-toggle');
     var pop = document.getElementById('ne-perm-pop');
-    if (!btn || !pop) return;
-    var wrap = btn.parentElement;
-    var order = ['public', 'private', 'restricted'];
-    var openTimer = null, closeTimer = null;
+    function close() { pop.hidden = true; btn.setAttribute('aria-expanded', 'false'); }
     btn.addEventListener('click', function () {
-      if (!window.htmx) return;
-      var next = order[(order.indexOf(btn.dataset.vis) + 1) % order.length];
-      htmx.ajax('PUT', '/notes/{{$n.ID}}/visibility', {
-        target: '#ne-perm-pop', swap: 'innerHTML',
-        values: { visibility: next }
-      });
+      if (!pop.hidden) { close(); return; }
+      htmx.ajax('GET', '/notes/{{$n.ID}}/permissions', { target: '#ne-perm-pop', swap: 'innerHTML' });
     });
-    /* 受限态悬停即弹面板；刷新后首次悬停面板尚未加载，先拉一次
-       （afterSwap 负责显示+聚焦） */
-    wrap.addEventListener('mouseenter', function () {
-      clearTimeout(closeTimer); closeTimer = null;
-      if (btn.dataset.vis !== 'restricted' || !pop.hidden || openTimer) return;
-      openTimer = setTimeout(function () {
-        openTimer = null;
-        if (!document.getElementById('ne-perm-panel') && window.htmx) {
-          htmx.ajax('GET', '/notes/{{$n.ID}}/permissions', { target: '#ne-perm-pop', swap: 'innerHTML' });
-          return;
-        }
-        pop.hidden = false;
-        var s = pop.querySelector('.ne-perm-search');
-        if (s) s.focus();
-      }, 120);
-    });
-    wrap.addEventListener('mouseleave', function () {
-      clearTimeout(openTimer); openTimer = null;
-      if (pop.hidden || closeTimer) return;
-      closeTimer = setTimeout(function () {
-        closeTimer = null;
-        /* 搜索框有内容=正在用，不收；空焦点（自动聚焦）blur 后照常收 */
-        var ae = document.activeElement;
-        if (pop.contains(ae) && ae.value) return;
-        if (pop.contains(ae)) ae.blur();
-        pop.hidden = true;
-      }, 300);
-    });
-    document.addEventListener('click', function (e) {
-      if (!pop.hidden && !wrap.contains(e.target)) pop.hidden = true;
-    });
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && !pop.hidden) pop.hidden = true;
-    });
-    /* 面板每次刷新（切档/加人/改角色/移除）后：同步按钮标签与状态色，
-       受限档展示面板并聚焦搜索框，其余档位收起 */
-    document.body.addEventListener('htmx:afterSwap', function () {
+    document.addEventListener('click', function (e) { if (!btn.parentElement.contains(e.target)) close(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !pop.hidden) { close(); btn.focus(); } });
+    document.body.addEventListener('htmx:afterSwap', function (e) {
+      if (e.detail.target !== pop && !pop.contains(e.detail.target)) return;
       var panel = document.getElementById('ne-perm-panel');
-      if (!panel || !pop.contains(panel)) return;
+      if (!panel) return;
       btn.dataset.vis = panel.dataset.vis;
-      btn.textContent = panel.dataset.visLabel || '';
-      var restricted = panel.dataset.vis === 'restricted';
-      pop.hidden = !restricted;
-      if (restricted) {
-        var s = pop.querySelector('.ne-perm-search');
-        if (s) s.focus();
-      }
+      btn.textContent = panel.dataset.visLabel;
+      pop.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
     });
   })();
   </script>
